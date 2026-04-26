@@ -19,6 +19,25 @@ local queue = {}
 local timer = (vim.uv or vim.loop).new_timer()
 local processing = false
 
+---@param event string
+---@return boolean
+local function is_lifecycle_event(event)
+  return event == "restart" or event == "connect"
+end
+
+local function teardown_ui()
+  pcall(Router.dismiss)
+  M.disable()
+end
+
+local function teardown_ui_soon()
+  if vim.in_fast_event() then
+    vim.schedule(teardown_ui)
+  else
+    teardown_ui()
+  end
+end
+
 function M.process_queue()
   processing = true
   timer:stop()
@@ -116,6 +135,10 @@ function M.enable()
 
   ---@diagnostic disable-next-line: redundant-parameter
   vim.ui_attach(Config.ns, options, function(event, kind, ...)
+    if is_lifecycle_event(event) then
+      teardown_ui_soon()
+      return
+    end
     if Util.is_exiting() then
       return
     end
@@ -156,6 +179,9 @@ function M.redirect()
 end
 
 function M.disable()
+  timer:stop()
+  queue = {}
+  processing = false
   if M._attached then
     M._attached = false
     vim.ui_detach(Config.ns)
@@ -170,6 +196,9 @@ end
 ---@param event string
 function M.get_handler(event, ...)
   local event_group, event_type = event:match("([a-z]+)_(.*)")
+  if not event_group or not event_type then
+    return
+  end
   local on = "on_" .. event_type
 
   local handler = M._handlers[event_group]
